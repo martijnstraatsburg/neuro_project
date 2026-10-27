@@ -1,0 +1,311 @@
+"""Decoders and within- / cross-subject decoding analyses (Aims 1, 2).
+
+Decoder is one from Nilearn Haxby example, Decoder(estimator=
+"svc", screening_percentile=5): keep 5% of voxels with highest
+ANOVA F-score, then one-vs-rest linear SVM. It is built as plain
+sklearn pipeline (make_decoder) so it can be trained on one subject and
+tested on other, and feature selection is fitted on training
+data only. With --device cuda same model runs on GPU in PyTorch
+(TorchDecoder).
+
+Analyses:
+
+    within_subject()    Aim 1: leave-one-session-out decoding within one
+                        subject (optionally with random subset of
+                        training sessions per fold).
+    cross_subject()     Aim 2: train on one subject, test on all sessions
+                        of other (optionally after functional
+                        alignment, see alignment.py).
+    haufe_patterns()    interpretable activation patterns of decoder
+                        (Haufe et al. 2014), used for weight maps.
+    bootstrap_diff()    within minus cross accuracy with bootstrap 95% CI
+                        over test sessions.
+
+Significance is tested with permutations (n_perm > 0): emotion labels
+are shuffled *within each session* (so every session keeps one map per
+emotion), decoder is retrained, and p = (1 + #null >= observed) /
+(1 + n_perm).
+
+Every result is dict with at least accuracy, per-emotion recall,
+confusion matrix (rows = true, columns = predicted, in order of
+`emotions`) and accuracy per test session.
+"""
+
+import numpy as np
+from sklearn.feature_selection import SelectPercentile, f_classif
+from sklearn.metrics import confusion_matrix
+from sklearn.pipeline import make_pipeline
+from sklearn.svm import LinearSVC
+from tqdm import trange
+
+from alignment import ALIGN, aligned_features
+
+DEVICE = "cpu"  # set from --device in main()
+
+
+class TorchDecoder:
+    """GPU version of make_decoder(): ANOVA F screening + one-vs-rest
+    linear SVM.
+
+    Solves same problem as SelectPercentile(f_classif) + LinearSVC
+    (L2 penalty, squared hinge loss, regularised intercept) with L-BFGS in
+    PyTorch. Results can differ very slightly from liblinear (solver
+    tolerance, ties in F-score ranking).
+    """
+
+    def __init__(self, screening_percentile=5, C=1.0, device="cuda",
+                 max_iter=500):
+        self.percentile = screening_percentile
+        self.C = C
+        self.device = device
+        self.max_iter = max_iter
+
+    def _with_bias(self, X):
+        """Selected voxels of X plus column of ones (intercept)."""
+        import torch
+        X = torch.as_tensor(X, dtype=torch.float32, device=self.device)
+        X = X[:, self.support_]
+        ones = torch.ones(len(X), 1, device=self.device)
+        return torch.cat([X, ones], 1)
+
+    def fit(self, X, y):
+        import torch
+        X = torch.as_tensor(X, dtype=torch.float32, device=self.device)
+        self.classes_, y_idx = np.unique(y, return_inverse=True)
+        yi = torch.as_tensor(y_idx, device=self.device)
+        n, d = X.shape
+        k = len(self.classes_)
+
+        # ANOVA F-score per voxel (same as sklearn's f_classif), keep top 5%
+        onehot = torch.nn.functional.one_hot(yi, k).float()
+        counts = onehot.sum(0)
+        means = (onehot.T @ X) / counts[:, None]
+        ss_between = (counts[:, None] * (means - X.mean(0)) ** 2).sum(0)
+        ss_within = ((X - means[yi]) ** 2).sum(0)
+        F = (ss_between / (k - 1)) / (ss_within / (n - k))
+        F = torch.nan_to_num(F, nan=0.0, posinf=0.0)
+        n_keep = max(1, round(d * self.percentile / 100))
+        self.support_ = torch.topk(F, n_keep).indices
+
+        # Linear SVM: 0.5 * ||w||^2 + C * sum(max(0, 1 - t * Xw)^2),
+        # one column per class
+        Xs = self._with_bias(X)
+        # targets in {-1, +1}: one column per class (one-vs-rest), or
+        # single column for two classes (positive = classes_[1])
+        if k > 2:
+            targets = onehot * 2 - 1
+        else:
+            targets = (yi.float() * 2 - 1)[:, None]
+        W = torch.zeros(Xs.shape[1], targets.shape[1], device=self.device,
+                        requires_grad=True)
+        opt = torch.optim.LBFGS([W], max_iter=self.max_iter,
+                                tolerance_grad=1e-6, tolerance_change=1e-10,
+                                history_size=20,
+                                line_search_fn="strong_wolfe")
+
+        def closure():
+            opt.zero_grad()
+            hinge = torch.clamp(1 - targets * (Xs @ W), min=0)
+            loss = 0.5 * (W ** 2).sum() + self.C * (hinge ** 2).sum()
+            loss.backward()
+            return loss
+
+        opt.step(closure)
+        self.W_ = W.detach()
+        return self
+
+    def decision_function(self, X):
+        """Scores like sklearn: (n,) for two classes, else (n, k)."""
+        scores = (self._with_bias(X) @ self.W_).cpu().numpy()
+        return scores[:, 0] if scores.shape[1] == 1 else scores
+
+    def predict(self, X):
+        scores = self.decision_function(X)
+        if scores.ndim == 1:
+            idx = (scores > 0).astype(int)
+        else:
+            idx = scores.argmax(1)
+        return self.classes_[idx]
+
+
+def make_decoder(screening_percentile=5):
+    """Fresh, unfitted decoder (on GPU if --device cuda)."""
+    # Same model as nilearn's Decoder(estimator="svc",
+    # screening_percentile=5), but as plain sklearn pipeline so we can
+    # train on one subject and test on another. Feature selection sits
+    # inside pipeline -> fitted on training folds only (no leakage).
+    if DEVICE == "cuda":
+        return TorchDecoder(screening_percentile)
+    return make_pipeline(
+        SelectPercentile(f_classif, percentile=screening_percentile),
+        LinearSVC(C=1.0, max_iter=10000),
+    )
+
+
+def subset(X, meta, subject, emotions):
+    """Rows of X and meta of one subject and given emotions."""
+    keep = (meta.subject == subject) & meta.emotion.isin(emotions)
+    return X[keep.to_numpy()], meta[keep].reset_index(drop=True)
+
+
+def shuffle_within_sessions(y, sessions, rng):
+    """Permute labels y separately within each session."""
+    y = y.copy()
+    for s in np.unique(sessions):
+        idx = np.flatnonzero(sessions == s)
+        y[idx] = rng.permutation(y[idx])
+    return y
+
+
+def summarise(y_true, y_pred, emotions):
+    """Accuracy, recall per emotion and confusion matrix (rows = true)."""
+    cm = confusion_matrix(y_true, y_pred, labels=emotions)
+    recall = cm.diagonal() / cm.sum(1)
+    return {
+        "accuracy": float(np.mean(y_true == y_pred)),
+        "recall": dict(zip(emotions, recall.round(3).tolist())),
+        "confusion": cm.tolist(),
+    }
+
+
+def within_subject(X, meta, subject, emotions, n_train=None, n_perm=0,
+                   seed=0):
+    """Aim 1: leave-one-session-out decoding within one subject.
+
+    n_train: number of training sessions per fold (random subset), so that
+    within- and cross-subject decoders see same amount of data.
+    """
+    rng = np.random.default_rng(seed)
+    Xs, ms = subset(X, meta, subject, emotions)
+    y, sessions = ms.emotion.to_numpy(), ms.session.to_numpy()
+    uniq = np.unique(sessions)
+
+    def run(y_train_all):
+        """Predictions for every map, each from fold that left its
+        session out. y_train_all are labels used for training
+        (true ones, or shuffled ones for permutation test)."""
+        y_pred = np.empty_like(y)
+        for test_ses in uniq:
+            train_ses = uniq[uniq != test_ses]
+            if n_train and n_train < len(train_ses):
+                train_ses = rng.choice(train_ses, n_train, replace=False)
+            tr, te = np.isin(sessions, train_ses), sessions == test_ses
+            dec = make_decoder().fit(Xs[tr], y_train_all[tr])
+            y_pred[te] = dec.predict(Xs[te])
+        return y_pred
+
+    y_pred = run(y)
+    res = summarise(y, y_pred, emotions)
+    res["per_session_acc"] = {
+        s: float(np.mean(y[sessions == s] == y_pred[sessions == s]))
+        for s in uniq
+    }
+    if n_perm:
+        null = [np.mean(run(shuffle_within_sessions(y, sessions, rng)) == y)
+                for _ in trange(n_perm, desc=f"perm within {subject}")]
+        res["null"] = [float(v) for v in null]
+        n_above = np.sum(np.array(null) >= res["accuracy"])
+        res["p_value"] = (1 + n_above) / (1 + n_perm)
+    return res
+
+
+def cross_subject(X, meta, train_sub, test_sub, emotions, n_train=None,
+                  n_perm=0, seed=0):
+    """Aim 2: train on (n_train sessions of) one subject, test on all
+    sessions of other.
+
+    With --align, training subject's maps are first functionally
+    aligned to test subject (see aligned_features); test data is
+    left untouched.
+    """
+    rng = np.random.default_rng(seed)
+    if ALIGN["method"] != "none":
+        X = aligned_features(X, meta, train_sub, test_sub)
+    Xtr, mtr = subset(X, meta, train_sub, emotions)
+    Xte, mte = subset(X, meta, test_sub, emotions)
+    # same number of training sessions as within-subject fold
+    if n_train and n_train < mtr.session.nunique():
+        keep_ses = rng.choice(mtr.session.unique(), n_train, replace=False)
+        keep = mtr.session.isin(keep_ses).to_numpy()
+        Xtr, mtr = Xtr[keep], mtr[keep].reset_index(drop=True)
+    ytr, yte = mtr.emotion.to_numpy(), mte.emotion.to_numpy()
+
+    y_pred = make_decoder().fit(Xtr, ytr).predict(Xte)
+    res = summarise(yte, y_pred, emotions)
+    res["per_session_acc"] = {
+        s: float(np.mean(yte[mte.session == s] == y_pred[mte.session == s]))
+        for s in mte.session.unique()
+    }
+    if n_perm:  # shuffle labels in training data only
+        null = []
+        for _ in trange(n_perm, desc=f"perm {train_sub}->{test_sub}"):
+            y_null = shuffle_within_sessions(ytr, mtr.session.to_numpy(),
+                                             rng)
+            y_pred_null = make_decoder().fit(Xtr, y_null).predict(Xte)
+            null.append(np.mean(y_pred_null == yte))
+        res["null"] = [float(v) for v in null]
+        n_above = np.sum(np.array(null) >= res["accuracy"])
+        res["p_value"] = (1 + n_above) / (1 + n_perm)
+    return res
+
+
+def haufe_patterns(X, meta, subject, emotions):
+    """Activation patterns of decoder trained on all sessions of one
+    subject.
+
+    Raw SVM weights are hard to interpret (voxel can get large weight
+    just to cancel noise). Haufe et al. (2014) transform turns them
+    into activation patterns, a_k = cov(X, s_k) / var(s_k) with s_k
+    score of "emotion k vs rest" classifier, which show where activity
+    actually carries each emotion. Each one-vs-rest classifier is
+    transformed on its own: joint version (inverting cov(s)) is
+    unstable because class scores are nearly collinear. Covariance
+    is taken over all voxels, so maps are whole-brain even though
+    decoder only uses top 5% of voxels.
+
+    Returns (labels, A) with A of shape (n_patterns, n_voxels).
+    """
+    Xs, ms = subset(X, meta, subject, emotions)
+    dec = make_decoder().fit(Xs, ms.emotion.to_numpy())
+    scores = dec.decision_function(Xs)
+    classes = list(dec.classes_)
+    if scores.ndim == 1:  # binary: one score, positive = classes[1]
+        # orient so red = more active for emotion
+        if classes[1] == "neutral":
+            scores, classes = -scores, classes[::-1]
+        scores, labels = scores[:, None], [f"{classes[1]} vs {classes[0]}"]
+    else:
+        labels = classes
+    # centre both, then covariance of every voxel with every score
+    Xc, sc = Xs - Xs.mean(0), scores - scores.mean(0)
+    cov_xs = Xc.T @ sc / (len(Xs) - 1)
+    return labels, (cov_xs / sc.var(0, ddof=1)).T
+
+
+def bootstrap_diff(acc_a, acc_b, n_boot=10000, seed=0):
+    """Within minus cross accuracy, resampling test sessions; returns mean
+    diff and 95% CI."""
+    rng = np.random.default_rng(seed)
+    a, b = np.asarray(acc_a), np.asarray(acc_b)
+    # resample sessions of a and b independently, with replacement
+    diffs = [rng.choice(a, len(a)).mean() - rng.choice(b, len(b)).mean()
+             for _ in range(n_boot)]
+    ci = np.percentile(diffs, [2.5, 97.5]).round(3).tolist()
+    return float(a.mean() - b.mean()), ci
+
+
+def decoder_per_emotion(cm, emotions):
+    """TP/FN/FP/TN per emotion from decoder confusion matrix (rows =
+    true)."""
+    cm = np.asarray(cm)
+    out = {}
+    for i, e in enumerate(emotions):
+        tp = cm[i, i]
+        fn = cm[i].sum() - tp     # true e, predicted something else
+        fp = cm[:, i].sum() - tp  # predicted e, true something else
+        tn = cm.sum() - tp - fn - fp
+        out[e] = {"TP": int(tp), "FN": int(fn), "FP": int(fp),
+                  "TN": int(tn),
+                  "recall": round(tp / max(tp + fn, 1), 3),
+                  "precision": round(tp / max(tp + fp, 1), 3)}
+    return out
