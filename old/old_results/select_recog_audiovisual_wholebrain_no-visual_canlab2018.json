@@ -1,0 +1,88 @@
+{
+  "args": {
+    "stage": "select",
+    "emotions": [
+      "anger",
+      "pride",
+      "happiness"
+    ],
+    "task": "recog",
+    "modality": "audiovisual",
+    "n_train": 18,
+    "n_perm": 0,
+    "roi_mask": null,
+    "exclude_mask": [
+      "masks/visual_canlab2018.nii.gz"
+    ],
+    "region": "visual",
+    "atlas": "juelich",
+    "device": "cpu",
+    "vs_neutral": false
+  },
+  "select": [
+    {
+      "emotion": "anger",
+      "within_Sub001": 0.974,
+      "within_Sub003": 0.804,
+      "Sub001->Sub003": 0.652,
+      "Sub003->Sub001": 0.526,
+      "pattern_r": 0.16099999845027924
+    },
+    {
+      "emotion": "anxiety",
+      "within_Sub001": 0.789,
+      "within_Sub003": 0.739,
+      "Sub001->Sub003": 0.522,
+      "Sub003->Sub001": 0.5,
+      "pattern_r": -0.11400000005960464
+    },
+    {
+      "emotion": "disgust",
+      "within_Sub001": 0.921,
+      "within_Sub003": 0.696,
+      "Sub001->Sub003": 0.478,
+      "Sub003->Sub001": 0.579,
+      "pattern_r": 0.04399999976158142
+    },
+    {
+      "emotion": "happiness",
+      "within_Sub001": 0.921,
+      "within_Sub003": 0.826,
+      "Sub001->Sub003": 0.652,
+      "Sub003->Sub001": 0.737,
+      "pattern_r": 0.20100000500679016
+    },
+    {
+      "emotion": "interest",
+      "within_Sub001": 0.789,
+      "within_Sub003": 0.717,
+      "Sub001->Sub003": 0.696,
+      "Sub003->Sub001": 0.474,
+      "pattern_r": 0.07100000232458115
+    },
+    {
+      "emotion": "pride",
+      "within_Sub001": 0.842,
+      "within_Sub003": 0.739,
+      "Sub001->Sub003": 0.609,
+      "Sub003->Sub001": 0.474,
+      "pattern_r": 0.10100000351667404
+    },
+    {
+      "emotion": "relief",
+      "within_Sub001": 0.711,
+      "within_Sub003": 0.783,
+      "Sub001->Sub003": 0.565,
+      "Sub003->Sub001": 0.632,
+      "pattern_r": 0.02500000037252903
+    },
+    {
+      "emotion": "sadness",
+      "within_Sub001": 0.921,
+      "within_Sub003": 0.739,
+      "Sub001->Sub003": 0.696,
+      "Sub003->Sub001": 0.684,
+      "pattern_r": 0.2409999966621399
+    }
+  ]
+}

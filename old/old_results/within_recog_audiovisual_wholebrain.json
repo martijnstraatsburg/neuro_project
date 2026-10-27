@@ -1,0 +1,133 @@
+{
+  "args": {
+    "stage": "within",
+    "emotions": [
+      "anger",
+      "pride",
+      "happiness"
+    ],
+    "task": "recog",
+    "modality": "audiovisual",
+    "n_train": 17,
+    "n_perm": 0,
+    "roi_mask": null,
+    "exclude_mask": [],
+    "region": "visual",
+    "atlas": "juelich",
+    "device": "cpu",
+    "vs_neutral": false,
+    "train_sub": "Sub001",
+    "test_sub": "Sub003",
+    "align": "none",
+    "align_pieces": 300,
+    "align_tasks": [
+      "passive",
+      "emo"
+    ],
+    "align_modalities": [
+      "audio",
+      "video",
+      "audiovisual"
+    ]
+  },
+  "within": {
+    "Sub001": {
+      "accuracy": 0.9074074074074074,
+      "recall": {
+        "anger": 0.944,
+        "pride": 0.833,
+        "happiness": 0.944
+      },
+      "confusion": [
+        [
+          17,
+          1,
+          0
+        ],
+        [
+          1,
+          15,
+          2
+        ],
+        [
+          0,
+          1,
+          17
+        ]
+      ],
+      "per_session_acc": {
+        "Ses01": 1.0,
+        "Ses02": 1.0,
+        "Ses03": 1.0,
+        "Ses05": 0.6666666666666666,
+        "Ses06": 1.0,
+        "Ses07": 1.0,
+        "Ses08": 0.6666666666666666,
+        "Ses09": 0.6666666666666666,
+        "Ses10": 1.0,
+        "Ses11": 1.0,
+        "Ses12": 1.0,
+        "Ses13": 1.0,
+        "Ses14": 1.0,
+        "Ses15": 0.6666666666666666,
+        "Ses16": 1.0,
+        "Ses17": 1.0,
+        "Ses18": 1.0,
+        "Ses19": 0.6666666666666666
+      }
+    },
+    "Sub003": {
+      "accuracy": 0.8148148148148148,
+      "recall": {
+        "anger": 0.833,
+        "pride": 0.833,
+        "happiness": 0.778
+      },
+      "confusion": [
+        [
+          15,
+          1,
+          2
+        ],
+        [
+          0,
+          15,
+          3
+        ],
+        [
+          1,
+          3,
+          14
+        ]
+      ],
+      "per_session_acc": {
+        "Ses01": 1.0,
+        "Ses02": 0.6666666666666666,
+        "Ses03": 0.0,
+        "Ses05": 1.0,
+        "Ses06": 1.0,
+        "Ses07": 1.0,
+        "Ses08": 0.6666666666666666,
+        "Ses09": 1.0,
+        "Ses10": 1.0,
+        "Ses11": 1.0,
+        "Ses12": 1.0,
+        "Ses13": 1.0,
+        "Ses14": 0.6666666666666666,
+        "Ses15": 1.0,
+        "Ses16": 0.6666666666666666,
+        "Ses17": 0.6666666666666666,
+        "Ses18": 0.6666666666666666,
+        "Ses19": 0.6666666666666666
+      }
+    },
+    "pairwise": {
+      "Sub001:anger-pride": 0.9444444444444444,
+      "Sub003:anger-pride": 0.9166666666666666,
+      "Sub001:anger-happiness": 1.0,
+      "Sub003:anger-happiness": 0.9166666666666666,
+      "Sub001:pride-happiness": 0.8611111111111112,
+      "Sub003:pride-happiness": 0.7222222222222222
+    }
+  }
+}

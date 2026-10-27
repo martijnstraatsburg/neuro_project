@@ -1,0 +1,86 @@
+{
+  "args": {
+    "stage": "select",
+    "emotions": [
+      "anger",
+      "pride",
+      "happiness"
+    ],
+    "task": "recog",
+    "modality": "audiovisual",
+    "n_train": 18,
+    "n_perm": 0,
+    "roi_mask": null,
+    "exclude_mask": [],
+    "region": "visual",
+    "atlas": "juelich",
+    "device": "cpu",
+    "vs_neutral": false
+  },
+  "select": [
+    {
+      "emotion": "anger",
+      "within_Sub001": 0.974,
+      "within_Sub003": 0.804,
+      "Sub001->Sub003": 0.674,
+      "Sub003->Sub001": 0.526,
+      "pattern_r": 0.16899999976158142
+    },
+    {
+      "emotion": "anxiety",
+      "within_Sub001": 0.921,
+      "within_Sub003": 0.761,
+      "Sub001->Sub003": 0.522,
+      "Sub003->Sub001": 0.526,
+      "pattern_r": -0.07699999958276749
+    },
+    {
+      "emotion": "disgust",
+      "within_Sub001": 0.947,
+      "within_Sub003": 0.739,
+      "Sub001->Sub003": 0.5,
+      "Sub003->Sub001": 0.579,
+      "pattern_r": 0.06800000369548798
+    },
+    {
+      "emotion": "happiness",
+      "within_Sub001": 0.947,
+      "within_Sub003": 0.804,
+      "Sub001->Sub003": 0.696,
+      "Sub003->Sub001": 0.763,
+      "pattern_r": 0.21699999272823334
+    },
+    {
+      "emotion": "interest",
+      "within_Sub001": 0.789,
+      "within_Sub003": 0.739,
+      "Sub001->Sub003": 0.717,
+      "Sub003->Sub001": 0.5,
+      "pattern_r": 0.07599999755620956
+    },
+    {
+      "emotion": "pride",
+      "within_Sub001": 0.895,
+      "within_Sub003": 0.761,
+      "Sub001->Sub003": 0.63,
+      "Sub003->Sub001": 0.447,
+      "pattern_r": 0.1120000034570694
+    },
+    {
+      "emotion": "relief",
+      "within_Sub001": 0.763,
+      "within_Sub003": 0.848,
+      "Sub001->Sub003": 0.63,
+      "Sub003->Sub001": 0.763,
+      "pattern_r": 0.05999999865889549
+    },
+    {
+      "emotion": "sadness",
+      "within_Sub001": 0.895,
+      "within_Sub003": 0.739,
+      "Sub001->Sub003": 0.696,
+      "Sub003->Sub001": 0.684,
+      "pattern_r": 0.25099998712539673
+    }
+  ]
+}
