@@ -2,3 +2,4 @@ cache
 data
 1N_behavioral
 __pycache__
+.vscode
