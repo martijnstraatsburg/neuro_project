@@ -85,7 +85,8 @@ Example:
         python emotion_decoding.py behaviour `
             --emotions pride relief interest happiness --align procrustes
 
-Code layout (this file only parses arguments and runs stages):
+Code layout (this file only parses arguments and runs stages; modules
+live in scripts/, run this file from project root):
     config.py        paths, subjects, emotions
     data_loading.py  beta-map index, analysis mask, masked + z-scored
                      features
@@ -101,12 +102,12 @@ Code layout (this file only parses arguments and runs stages):
 import argparse
 import json
 
-import decoding
-from alignment import setup_alignment
-from atlas_masks import SENSORY_REGIONS, make_canlab_mask, make_region_mask
-from config import ALIGN_MODALITIES, ALIGN_TASKS, RESULTS_DIR, SUBJECTS
-from data_loading import load_features
-from stages import (results_stem, stage_behaviour, stage_cross, stage_plot,
+from scripts import decoding
+from scripts.alignment import setup_alignment
+from scripts.atlas_masks import SENSORY_REGIONS, make_canlab_mask, make_region_mask
+from scripts.config import ALIGN_MODALITIES, ALIGN_TASKS, RESULTS_DIR, SUBJECTS
+from scripts.data_loading import load_features
+from scripts.stages import (results_stem, stage_behaviour, stage_cross, stage_plot,
                     stage_rsa, stage_select, stage_vs_neutral, stage_within)
 
 

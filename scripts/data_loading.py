@@ -29,7 +29,7 @@ from nilearn.image import load_img, math_img, new_img_like, resample_to_img
 from nilearn.maskers import NiftiMasker
 from nilearn.masking import intersect_masks
 
-from config import ALL_EMOTIONS, CACHE_DIR, DATA_DIR, SUBJECTS
+from .config import ALL_EMOTIONS, CACHE_DIR, DATA_DIR, SUBJECTS
 
 
 def index_betas():

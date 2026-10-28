@@ -34,13 +34,13 @@ from nilearn.image import load_img
 from nilearn.maskers import NiftiMasker
 from scipy.stats import spearmanr
 
-from behaviour import behaviour_summary, load_behaviour
-from config import (ALIGN_MODALITIES, ALIGN_TASKS, ALL_EMOTIONS,
+from .behaviour import behaviour_summary, load_behaviour
+from .config import (ALIGN_MODALITIES, ALIGN_TASKS, ALL_EMOTIONS,
                     FIGURES_DIR, RESULTS_DIR, SUBJECTS)
-from data_loading import analysis_mask, data_tag
-from decoding import (bootstrap_diff, cross_subject, decoder_per_emotion,
+from .data_loading import analysis_mask, data_tag
+from .decoding import (bootstrap_diff, cross_subject, decoder_per_emotion,
                       haufe_patterns, within_subject)
-from similarity import rsa, stat_p
+from .similarity import rsa, stat_p
 
 
 def p_text(res):
@@ -262,7 +262,7 @@ def stage_behaviour(X, meta, args):
               f"accuracy per session: rho = {rho:.3f}, p = {p:.4f} "
               f"(n = {len(shared)})")
 
-    import visualise  # imported here: matplotlib is slow to load
+    from . import visualise  # imported here: matplotlib is slow to load
     out_dir = (FIGURES_DIR
                / f"behaviour-{'-'.join(emotions)}_{results_stem(args)}")
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -290,7 +290,7 @@ def results_stem(args):
 def stage_plot(X, meta, args):
     """Figures from saved results (run `all` first) + decoder weight
     maps."""
-    import visualise
+    from . import visualise
 
     stem = results_stem(args)
     prefix = "vsneutral" if args.vs_neutral else "all"

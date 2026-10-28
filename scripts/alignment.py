@@ -36,10 +36,10 @@ number of parcels.
 import numpy as np
 from nilearn.maskers import NiftiMasker
 
-from config import ALL_EMOTIONS, CACHE_DIR, SUBJECTS
-from data_loading import (analysis_mask, data_tag, index_betas,
+from .config import ALL_EMOTIONS, CACHE_DIR, SUBJECTS
+from .data_loading import (analysis_mask, data_tag, index_betas,
                           load_features, zscore_sessions)
-from similarity import mean_patterns
+from .similarity import mean_patterns
 
 # Filled in by setup_alignment() from --align* in main(). Keys after set-up:
 #   method:  "procrustes" / "ot" / "ridge"

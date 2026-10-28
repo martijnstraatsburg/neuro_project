@@ -31,7 +31,7 @@ Constants:
 
 from pathlib import Path
 
-ROOT = Path(__file__).parent
+ROOT = Path(__file__).resolve().parent.parent  # project root (this file is in scripts/)
 DATA_DIR = ROOT / "data"
 # glm_v2: new betas get their own cache folder, so caches built from
 # old GLM are never reused by accident

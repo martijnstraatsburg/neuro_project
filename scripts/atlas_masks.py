@@ -25,8 +25,8 @@ Usage:
 import numpy as np
 from nilearn.image import load_img, new_img_like, resample_to_img
 
-from config import MASK_DIR
-from data_loading import index_betas
+from .config import MASK_DIR
+from .data_loading import index_betas
 
 # Old Juelich atlas, not using anymore. Label is used when it contains
 # one of these strings.

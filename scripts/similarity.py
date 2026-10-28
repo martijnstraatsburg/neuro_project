@@ -24,7 +24,7 @@ result into plain floats.
 import numpy as np
 from scipy.stats import pearsonr, spearmanr
 
-from config import SUBJECTS
+from .config import SUBJECTS
 
 
 def stat_p(result):

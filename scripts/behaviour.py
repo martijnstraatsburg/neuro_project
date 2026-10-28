@@ -21,7 +21,7 @@ Incorrect).
 
 import pandas as pd
 
-from config import ALL_EMOTIONS, ROOT
+from .config import ALL_EMOTIONS, ROOT
 
 BEHAV_DIR = ROOT / "1N_behavioral"
 # box.name holds Swedish label of box participant clicked

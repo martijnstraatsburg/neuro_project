@@ -38,7 +38,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.svm import LinearSVC
 from tqdm import trange
 
-from alignment import ALIGN, aligned_features
+from .alignment import ALIGN, aligned_features
 
 DEVICE = "cpu"  # set from --device in main()
 
