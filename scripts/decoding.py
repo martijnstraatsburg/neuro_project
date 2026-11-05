@@ -2,7 +2,8 @@
 
 Decoder is one from Nilearn Haxby example, Decoder(estimator=
 "svc", screening_percentile=5): keep 5% of voxels with highest
-ANOVA F-score, then one-vs-rest linear SVM. It is built as plain
+ANOVA F-score (--screening-percentile), then one-vs-rest linear SVM.
+It is built as plain
 sklearn pipeline (make_decoder) so it can be trained on one subject and
 tested on other, and feature selection is fitted on training
 data only. With --device cuda same model runs on GPU in PyTorch
@@ -41,6 +42,7 @@ from tqdm import trange
 from .alignment import ALIGN, aligned_features
 
 DEVICE = "cpu"  # set from --device in main()
+SCREENING_PERCENTILE = 5  # set from --screening-percentile in main()
 
 
 class TorchDecoder:
@@ -76,7 +78,8 @@ class TorchDecoder:
         n, d = X.shape
         k = len(self.classes_)
 
-        # ANOVA F-score per voxel (same as sklearn's f_classif), keep top 5%
+        # ANOVA F-score per voxel (same as sklearn's f_classif), keep top
+        # percentile
         onehot = torch.nn.functional.one_hot(yi, k).float()
         counts = onehot.sum(0)
         means = (onehot.T @ X) / counts[:, None]
@@ -128,16 +131,16 @@ class TorchDecoder:
         return self.classes_[idx]
 
 
-def make_decoder(screening_percentile=5):
+def make_decoder():
     """Fresh, unfitted decoder (on GPU if --device cuda)."""
     # Same model as nilearn's Decoder(estimator="svc",
     # screening_percentile=5), but as plain sklearn pipeline so we can
     # train on one subject and test on another. Feature selection sits
     # inside pipeline -> fitted on training folds only (no leakage).
     if DEVICE == "cuda":
-        return TorchDecoder(screening_percentile)
+        return TorchDecoder(SCREENING_PERCENTILE)
     return make_pipeline(
-        SelectPercentile(f_classif, percentile=screening_percentile),
+        SelectPercentile(f_classif, percentile=SCREENING_PERCENTILE),
         LinearSVC(C=1.0, max_iter=10000),
     )
 
@@ -261,7 +264,7 @@ def haufe_patterns(X, meta, subject, emotions):
     transformed on its own: joint version (inverting cov(s)) is
     unstable because class scores are nearly collinear. Covariance
     is taken over all voxels, so maps are whole-brain even though
-    decoder only uses top 5% of voxels.
+    decoder only uses top SCREENING_PERCENTILE% of voxels.
 
     Returns (labels, A) with A of shape (n_patterns, n_voxels).
     """

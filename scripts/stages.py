@@ -21,8 +21,8 @@ them; main() then writes them to results/<prefix>_<results_stem>.json.
                        (run `all` with same options first).
 
 results_stem() builds part of file names that identifies data
-(task, modality, masks, alignment), so different settings never overwrite
-each other's results or figures.
+(task, modality, masks, screening, alignment), so different settings never
+overwrite each other's results or figures.
 """
 
 import itertools
@@ -276,9 +276,14 @@ def results_stem(args):
     wholebrain' or 'recog_audiovisual_wholebrain_align-procrustes300'."""
     stem = (f"{args.task}_{args.modality}_"
             f"{data_tag(args.roi_mask, args.exclude_mask)}")
+    # default stays out of name, so existing 5% results keep their files
+    if args.screening_percentile != 5:
+        stem += f"_screen-{args.screening_percentile:g}"
     # separate files, so unaligned results are never overwritten
     if args.align != "none":
-        stem += f"_align-{args.align}{args.align_pieces}"
+        # ridge-global has no parcels, so no piece count in name
+        pieces = "" if args.align == "ridge-global" else args.align_pieces
+        stem += f"_align-{args.align}{pieces}"
         # non-default alignment data is spelled out in name aswell
         if (args.align_tasks != ALIGN_TASKS
                 or args.align_modalities != ALIGN_MODALITIES):

@@ -25,6 +25,7 @@ Usage (backtick (`) at end of line continues it):
     python emotion_decoding.py all --emotions anger pride happiness `
         --n-perm 1000
     python emotion_decoding.py all ... --device cuda      # decoder on GPU
+    python emotion_decoding.py all ... --screening-percentile 25
     python emotion_decoding.py plot             # figures of `all` results
     python emotion_decoding.py all --vs-neutral --emotions anger pride ... `
         --n-perm 1000
@@ -134,6 +135,10 @@ def parse_args():
                    help="permutations (0 = skip; 1000 for final)")
     p.add_argument("--device", default="cpu", choices=["cpu", "cuda"],
                    help="cuda = run decoder on GPU with PyTorch")
+    p.add_argument("--screening-percentile", type=float, default=5,
+                   help="percentage of voxels decoder keeps, by highest "
+                        "ANOVA F-score (100 = all); results/figures get "
+                        "'_screen-<value>' suffix unless 5")
     p.add_argument("--vs-neutral", action="store_true",
                    help="all/plot: decode each emotion vs neutral instead "
                         "of emotions against each other")
@@ -158,9 +163,12 @@ def parse_args():
                    help="behaviour only: decoder tested on")
     # functional alignment
     p.add_argument("--align", default="none",
-                   choices=["none", "procrustes", "ot", "ridge"],
+                   choices=["none", "procrustes", "ot", "ridge",
+                            "ridge-global"],
                    help="functional alignment before cross-subject "
-                        "decoding (fmralign); none = as before")
+                        "decoding (fmralign); none = as before; "
+                        "ridge-global = whole-mask ridge of Ferrante "
+                        "et al. 2024 (ignores --align-pieces)")
     p.add_argument("--align-pieces", type=int, default=300,
                    help="number of parcels for piecewise alignment "
                         "(Bazeille et al. 2021: ~300)")
@@ -173,6 +181,8 @@ def parse_args():
                    choices=["audio", "video", "audiovisual"])
     args = p.parse_args()
 
+    if not 0 < args.screening_percentile <= 100:
+        p.error("--screening-percentile must be above 0 and at most 100")
     # alignment must never be learnt on data that is decoded
     if (args.align != "none" and args.task in args.align_tasks
             and args.modality in args.align_modalities):
@@ -199,6 +209,7 @@ def main():
         return
 
     decoding.DEVICE = args.device
+    decoding.SCREENING_PERCENTILE = args.screening_percentile
     if args.device == "cuda":
         import torch
         print(f"Decoding on GPU: {torch.cuda.get_device_name(0)}")

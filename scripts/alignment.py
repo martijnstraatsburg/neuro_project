@@ -31,6 +31,15 @@ How it is used:
 Methods (--align): procrustes (orthogonal rotation per parcel), ot
 (optimal transport) and ridge (ridge regression); --align-pieces sets
 number of parcels.
+
+ridge-global is ridge alignment of Ferrante et al. (2024, Imaging
+Neuroscience, "Through their eyes"): not piecewise, every target voxel
+is a linear combination of *all* source voxels, T = S W^T. Their alpha
+is picked by cross-validation from a grid. W is (n_voxels, n_voxels)
+and too big to store, so it is solved in dual (kernel) form, which only
+needs (n_conditions, n_conditions) matrices (see ridge_global).
+Note: aligned maps then lie in span of target's alignment maps (54 by
+default, they had 952 images), so expect less detail than piecewise.
 """
 
 import numpy as np
@@ -115,17 +124,56 @@ def setup_alignment(args):
            f"{data_tag(args.roi_mask, args.exclude_mask)}")
     A = alignment_data(args.align_tasks, args.align_modalities,
                        args.roi_mask, args.exclude_mask)
-    labels = alignment_parcels(A, args.align_pieces, args.roi_mask,
-                               args.exclude_mask, tag)
+    # ridge-global uses whole mask, so no parcels needed
+    labels = None
+    if args.align != "ridge-global":
+        labels = alignment_parcels(A, args.align_pieces, args.roi_mask,
+                                   args.exclude_mask, tag)
     # z-score each voxel across alignment conditions, as in
     # hyperalignment
     A = {s: (a - a.mean(0)) / (a.std(0) + 1e-8) for s, a in A.items()}
     ALIGN.update(method=args.align, data=A, labels=labels)
+    parcels = ("whole mask" if labels is None
+               else f"{len(np.unique(labels))} parcels")
     print(f"Functional alignment: {args.align}, "
           f"{A[SUBJECTS[0]].shape[0]} alignment maps per subject "
           f"({' + '.join(args.align_tasks)} x "
-          f"{' + '.join(args.align_modalities)}), "
-          f"{len(np.unique(labels))} parcels")
+          f"{' + '.join(args.align_modalities)}), {parcels}")
+
+
+def ridge_global(S, T, block=len(ALL_EMOTIONS),
+                 alphas=np.logspace(0, 7, 8)):
+    """Fit T ~ S W^T over whole mask (Ferrante et al. 2024) and return
+    function mapping source maps (n, n_voxels) to target space.
+
+    Dual form: W^T = S^T (S S^T + alpha I)^-1 T, so new data X maps to
+    (X S^T) (K + alpha I)^-1 T with kernel K = S S^T. Alpha is chosen by
+    cross-validation leaving out one block of `block` rows at a time
+    (one task x modality, i.e. all its emotions), like their 5-fold CV.
+    Grid goes higher than theirs (0 ... 1e4) because K scales with
+    number of voxels."""
+    S = S.astype(np.float64)
+    T = T.astype(np.float64)
+    n = len(S)
+    K = S @ S.T
+    folds = np.arange(n) // block
+    errors = []
+    for alpha in alphas:
+        err = 0.0
+        for f in np.unique(folds):
+            tr, va = folds != f, folds == f
+            coef = np.linalg.solve(K[np.ix_(tr, tr)]
+                                   + alpha * np.eye(tr.sum()), T[tr])
+            err += ((K[np.ix_(va, tr)] @ coef - T[va]) ** 2).sum()
+        errors.append(err / T.size)
+    alpha = alphas[int(np.argmin(errors))]
+    print(f"ridge-global: alpha = {alpha:g} (CV error per alpha: "
+          + ", ".join(f"{a:g}: {e:.3f}" for a, e in zip(alphas, errors))
+          + ")")
+    if alpha in (alphas[0], alphas[-1]):
+        print("ridge-global: best alpha is at edge of grid")
+    dual = np.linalg.solve(K + alpha * np.eye(n), T)  # (n, n_voxels)
+    return lambda X: ((X @ S.T) @ dual).astype(X.dtype)
 
 
 def aligned_features(X, meta, source, target):
@@ -140,15 +188,18 @@ def aligned_features(X, meta, source, target):
         A = ALIGN["data"]
         print(f"Fitting {ALIGN['method']} alignment {source} -> "
               f"{target} ...")
-        with warnings.catch_warnings():  # fmralign warns about parcel sizes
-            warnings.simplefilter("ignore")
-            aligner = PairwiseAlignment(method=ALIGN["method"],
-                                        labels=ALIGN["labels"])
-            aligner.fit(A[source], A[target])
-            # only source subject's rows are transformed
-            rows = (meta.subject == source).to_numpy()
-            Xa = X.copy()
-            Xa[rows] = aligner.transform(X[rows])
+        # only source subject's rows are transformed
+        rows = (meta.subject == source).to_numpy()
+        Xa = X.copy()
+        if ALIGN["method"] == "ridge-global":
+            Xa[rows] = ridge_global(A[source], A[target])(X[rows])
+        else:
+            with warnings.catch_warnings():  # fmralign warns about parcels
+                warnings.simplefilter("ignore")
+                aligner = PairwiseAlignment(method=ALIGN["method"],
+                                            labels=ALIGN["labels"])
+                aligner.fit(A[source], A[target])
+                Xa[rows] = aligner.transform(X[rows])
         # back to same scale as unaligned data
         _ALIGNED[(source, target)] = zscore_sessions(Xa, meta)
     return _ALIGNED[(source, target)]
