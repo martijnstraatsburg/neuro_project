@@ -10,14 +10,15 @@
     "modality": "audiovisual",
     "n_train": 17,
     "n_perm": 1000,
+    "device": "cpu",
+    "screening_percentile": 5.0,
+    "vs_neutral": false,
     "roi_mask": null,
     "exclude_mask": [
       "masks/visual_canlab2018.nii.gz"
     ],
     "region": "visual",
     "atlas": "juelich",
-    "device": "cpu",
-    "vs_neutral": false,
     "train_sub": "Sub001",
     "test_sub": "Sub003",
     "align": "none",
@@ -376,7 +377,7 @@
         0.42592592592592593,
         0.3148148148148148,
         0.3148148148148148,
-        0.2962962962962963,
+        0.3148148148148148,
         0.4074074074074074,
         0.48148148148148145,
         0.5,
@@ -4260,20 +4261,20 @@
   },
   "rsa": {
     "cross_subject_r": {
-      "anger": 0.17900000512599945,
-      "happiness": 0.12600000202655792,
-      "pride": 0.10300000011920929
+      "anger": 0.179,
+      "happiness": 0.126,
+      "pride": 0.103
     },
     "split_half_r": {
       "Sub001": {
-        "anger": 0.46000000834465027,
-        "happiness": 0.22599999606609344,
-        "pride": 0.3019999861717224
+        "anger": 0.46,
+        "happiness": 0.226,
+        "pride": 0.302
       },
       "Sub003": {
-        "anger": 0.24799999594688416,
-        "happiness": 0.1860000044107437,
-        "pride": 0.09000000357627869
+        "anger": 0.248,
+        "happiness": 0.186,
+        "pride": 0.09
       }
     },
     "rdm": {
