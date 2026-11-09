@@ -1,0 +1,9 @@
+fmralign==0.0.6
+matplotlib==3.11.2
+nilearn==0.14.1
+numpy==2.5.4
+pandas==3.1.1
+scikit_learn==1.9.1
+scipy==1.18.1
+torch==2.11.0+cu128
+tqdm==4.70.0
