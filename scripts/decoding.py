@@ -19,8 +19,8 @@ Analyses:
                         alignment, see alignment.py).
     haufe_patterns()    interpretable activation patterns of decoder
                         (Haufe et al. 2014), used for weight maps.
-    bootstrap_diff()    within minus cross accuracy with bootstrap 95% CI
-                        over test sessions.
+    bootstrap_diff()    within minus cross accuracy with paired bootstrap
+                        95% CI over test sessions.
 
 Significance is tested with permutations (n_perm > 0): emotion labels
 are shuffled *within each session* (so every session keeps one map per
@@ -141,7 +141,8 @@ def make_decoder():
         return TorchDecoder(SCREENING_PERCENTILE)
     return make_pipeline(
         SelectPercentile(f_classif, percentile=SCREENING_PERCENTILE),
-        LinearSVC(C=1.0, max_iter=10000),
+        # liblinear's dual solver is randomised: fixed seed -> repeatable
+        LinearSVC(C=1.0, max_iter=10000, random_state=0),
     )
 
 
@@ -286,15 +287,21 @@ def haufe_patterns(X, meta, subject, emotions):
 
 
 def bootstrap_diff(acc_a, acc_b, n_boot=10000, seed=0):
-    """Within minus cross accuracy, resampling test sessions; returns mean
-    diff and 95% CI."""
+    """Within minus cross accuracy of same test sessions, with paired
+    bootstrap 95% CI; returns mean diff and CI.
+
+    acc_a, acc_b: session -> accuracy. Same session is tested by both
+    decoders and sessions differ in difficulty, so per-session differences
+    are resampled; resampling two lists independently would ignore that.
+    """
+    if set(acc_a) != set(acc_b):
+        raise ValueError("Paired bootstrap needs same test sessions, got "
+                         f"{sorted(acc_a)} and {sorted(acc_b)}")
+    d = np.array([acc_a[s] - acc_b[s] for s in sorted(acc_a)])
     rng = np.random.default_rng(seed)
-    a, b = np.asarray(acc_a), np.asarray(acc_b)
-    # resample sessions of a and b independently, with replacement
-    diffs = [rng.choice(a, len(a)).mean() - rng.choice(b, len(b)).mean()
-             for _ in range(n_boot)]
+    diffs = d[rng.integers(len(d), size=(n_boot, len(d)))].mean(1)
     ci = np.percentile(diffs, [2.5, 97.5]).round(3).tolist()
-    return float(a.mean() - b.mean()), ci
+    return float(d.mean()), ci
 
 
 def decoder_per_emotion(cm, emotions):

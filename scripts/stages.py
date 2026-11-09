@@ -18,7 +18,9 @@ them; main() then writes them to results/<prefix>_<results_stem>.json.
     stage_behaviour    participants' answers vs decoder (why does
                        cross-subject decoding fail?). Also makes figures.
     stage_plot         figures and NIfTI weight maps from saved results
-                       (run `all` with same options first).
+                       (run `all` with same options first). Statistics that
+                       need no decoder (paired CIs, FDR, RSA) are recomputed
+                       first and saved back to results file.
 
 results_stem() builds part of file names that identifies data
 (task, modality, masks, screening, alignment), so different settings never
@@ -32,7 +34,7 @@ import numpy as np
 import pandas as pd
 from nilearn.image import load_img
 from nilearn.maskers import NiftiMasker
-from scipy.stats import spearmanr
+from scipy.stats import false_discovery_control, spearmanr
 
 from .behaviour import behaviour_summary, load_behaviour
 from .config import (ALIGN_MODALITIES, ALIGN_TASKS, ALL_EMOTIONS,
@@ -46,6 +48,70 @@ from .similarity import rsa, stat_p
 def p_text(res):
     """'  p=0.0123' if result has permutation p-value, else ''."""
     return f"  p={res['p_value']:.4f}" if "p_value" in res else ""
+
+
+def add_within_minus_cross(within, cross):
+    """Within minus cross accuracy with 95% CI, saved in cross result; both
+    results must be tested on same subject. Returns (diff, CI)."""
+    diff, ci = bootstrap_diff(within["per_session_acc"],
+                              cross["per_session_acc"])
+    cross["within_minus_cross"] = {"diff": diff, "ci95": ci}
+    return diff, ci
+
+
+def add_vs_neutral_statistics(vsn):
+    """Paired within-minus-cross CIs and FDR-corrected p-values of
+    `all --vs-neutral`, then prints them.
+
+    Each emotion gives 4 tests (2 within, 2 cross), all corrected together
+    with Benjamini-Hochberg; q_value is saved next to p_value. Uses saved
+    accuracies and p-values only, so no decoder is trained.
+    """
+    a, b = SUBJECTS
+    for r in vsn.values():
+        for train, test in [(a, b), (b, a)]:
+            add_within_minus_cross(r["within"][test],
+                                   r["cross"][f"{train}->{test}"])
+    tests = [(f"{emo} within {k}", v) for emo, r in vsn.items()
+             for k, v in r["within"].items()]
+    tests += [(f"{emo} {k}", v) for emo, r in vsn.items()
+              for k, v in r["cross"].items()]
+    tests = [(name, v) for name, v in tests if "p_value" in v]
+    if not tests:
+        return
+    q_values = false_discovery_control([v["p_value"] for _, v in tests],
+                                       method="bh")
+    print(f"\nEmotion vs neutral, FDR over {len(tests)} tests:")
+    for (name, v), q in zip(tests, q_values):
+        v["q_value"] = float(q)
+        gap = ""
+        if "within_minus_cross" in v:
+            gap = (f"  within-cross={v['within_minus_cross']['diff']:+.3f} "
+                   f"CI {v['within_minus_cross']['ci95']}")
+        print(f"  {name:28s} acc={v['accuracy']:.3f}  "
+              f"p={v['p_value']:.4f}  q={q:.4f}{gap}")
+
+
+def print_rsa(res):
+    """Print RSA statistics (see similarity.py)."""
+    print("[rsa] cross-subject r:", res["cross_subject_r"])
+    print("[rsa]   95% CI:", res["cross_subject_ci95"])
+    print("[rsa]   noise ceiling:", res["noise_ceiling"])
+    for s in SUBJECTS:
+        print(f"[rsa] split-half r {s}:", res["split_half_r"][s])
+        print(f"[rsa]   reliability (Spearman-Brown) {s}:",
+              res["reliability"][s])
+        print("[rsa]   95% CI:", res["reliability_ci95"][s])
+    minus = res["minus_neutral"]
+    print("[rsa] emotion minus neutral, cross-subject r:",
+          minus["cross_subject_r"])
+    print("[rsa]   95% CI:", minus["cross_subject_ci95"])
+    print("[rsa]   noise ceiling:", minus["noise_ceiling"])
+    for s in SUBJECTS:
+        print(f"[rsa]   reliability {s}:", minus["reliability"][s])
+    print(f"[rsa] RDM similarity (Spearman): {res['rdm_spearman']}, "
+          f"p = {res['rdm_p']:.4f} "
+          f"(exact, {res['rdm_n_orderings']} orderings)")
 
 
 def stage_select(X, meta, args):
@@ -108,10 +174,7 @@ def stage_cross(X, meta, args):
         # within(b) vs cross(a->b), both evaluated on subject b's sessions
         within_b = within_subject(X, meta, b, args.emotions,
                                   n_train=args.n_train)
-        diff, ci = bootstrap_diff(
-            list(within_b["per_session_acc"].values()),
-            list(res[key]["per_session_acc"].values()))
-        res[key]["within_minus_cross"] = {"diff": diff, "ci95": ci}
+        diff, ci = add_within_minus_cross(within_b, res[key])
         print(f"        within({b}) - cross({key}) = {diff:.3f}, "
               f"95% CI {ci}")
     res["pairwise"] = {}
@@ -128,16 +191,14 @@ def stage_rsa(X, meta, args):
     """Aim 3: representational similarity of --emotions (see
     similarity.py)."""
     res = rsa(X, meta, args.emotions)
-    print("[rsa] cross-subject r:", res["cross_subject_r"])
-    for s in SUBJECTS:
-        print(f"[rsa] split-half r {s}:", res["split_half_r"][s])
-    print("[rsa] RDM similarity (Spearman):", res["rdm_spearman"])
+    print_rsa(res)
     return res
 
 
 def stage_vs_neutral(X, meta, args):
     """Each emotion vs neutral (chance = .50), within and across subjects,
-    with permutation tests and within-minus-cross comparison."""
+    with permutation tests, FDR correction and within-minus-cross
+    comparison."""
     res = {}
     for emo in [e for e in args.emotions if e != "neutral"]:
         pair = [emo, "neutral"]
@@ -147,14 +208,9 @@ def stage_vs_neutral(X, meta, args):
                                             n_train=args.n_train,
                                             n_perm=args.n_perm)
         for a, b in [SUBJECTS, SUBJECTS[::-1]]:
-            c = cross_subject(X, meta, a, b, pair, n_train=args.n_train,
-                              n_perm=args.n_perm)
-            # within(b) vs cross(a->b), both tested on subject b
-            diff, ci = bootstrap_diff(
-                list(r["within"][b]["per_session_acc"].values()),
-                list(c["per_session_acc"].values()))
-            c["within_minus_cross"] = {"diff": diff, "ci95": ci}
-            r["cross"][f"{a}->{b}"] = c
+            r["cross"][f"{a}->{b}"] = cross_subject(
+                X, meta, a, b, pair, n_train=args.n_train,
+                n_perm=args.n_perm)
         res[emo] = r
 
         # one summary line per emotion
@@ -166,6 +222,7 @@ def stage_vs_neutral(X, meta, args):
         cross = "  ".join(f"{k}={v['accuracy']:.2f}{p(v)}"
                           for k, v in r["cross"].items())
         print(f"[{emo} vs neutral] {within}  {cross}")
+    add_vs_neutral_statistics(res)
     return res
 
 
@@ -292,6 +349,29 @@ def results_stem(args):
     return stem
 
 
+def refresh_statistics(res, X, meta, res_file):
+    """Recompute everything in saved results that needs no decoder, so
+    figures, printed numbers and JSON use current statistics without
+    rerunning permutations. Accuracies and p-values are not changed."""
+    if "vs_neutral" in res:
+        add_vs_neutral_statistics(res["vs_neutral"])
+    else:
+        a, b = SUBJECTS
+        print()
+        for train, test in [(a, b), (b, a)]:
+            diff, ci = add_within_minus_cross(
+                res["within"][test], res["cross"][f"{train}->{test}"])
+            print(f"within({test}) - cross({train}->{test}) = {diff:.3f}, "
+                  f"95% CI {ci}")
+        res["rsa"] = rsa(X, meta, res["args"]["emotions"])
+        print_rsa(res["rsa"])
+    # via temporary file: results can take hours to recreate, so never leave
+    # half-written file behind
+    tmp = res_file.with_name(res_file.name + ".tmp")
+    tmp.write_text(json.dumps(res, indent=2, default=float))
+    tmp.replace(res_file)
+
+
 def stage_plot(X, meta, args):
     """Figures from saved results (run `all` first) + decoder weight
     maps."""
@@ -304,6 +384,7 @@ def stage_plot(X, meta, args):
         raise SystemExit(f"{res_file} not found -- run `all` stage "
                          "with same options first.")
     res = json.loads(res_file.read_text())
+    refresh_statistics(res, X, meta, res_file)
     emotions = res["args"]["emotions"]  # plot what was actually decoded
     # select table is optional (only if `select` was run)
     sel_file = RESULTS_DIR / f"select_{stem}.json"

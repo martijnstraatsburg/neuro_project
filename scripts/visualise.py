@@ -75,13 +75,14 @@ plt.rcParams.update({
 SUPTITLE = {"x": 0.01, "ha": "left", "fontweight": "bold", "fontsize": 10}
 
 
-def _p_label(p):
-    """'p = .012', 'p < .001' (smallest p with 1000 permutations) or ''."""
+def _p_label(p, name="p"):
+    """'p = .012', 'p < .001' (smallest p with 1000 permutations) or ''.
+    name: 'q' for FDR-corrected p-value."""
     if p is None:
         return ""
     if p <= 0.0011:
-        return "p < .001"
-    return f"p = {p:.3f}".replace("0.", ".")
+        return f"{name} < .001"
+    return f"{name} = {p:.3f}".replace("0.", ".")
 
 
 def _sem(values):
@@ -331,11 +332,44 @@ def plot_pairwise(within, cross, subjects, emotions, out):
 # 4. Representational similarity
 # --------------------------------------------------------------------------
 
+def _rsa_bars(ax, stats, subjects):
+    """Bars per emotion: reliability of each subject and cross-subject r,
+    with 95% CIs, and noise ceiling on cross-subject bar."""
+    emotions = list(stats["cross_subject_r"])
+    x = np.arange(len(emotions))
+    width = 0.27
+    a, b = subjects
+    series = [
+        (f"{a} reliability (odd vs even sessions, Spearman-Brown)", WITHIN,
+         stats["reliability"][a], stats["reliability_ci95"][a]),
+        (f"{b} reliability (odd vs even sessions, Spearman-Brown)",
+         WITHIN_LIGHT, stats["reliability"][b], stats["reliability_ci95"][b]),
+        (f"{a} vs {b}", CROSS, stats["cross_subject_r"],
+         stats["cross_subject_ci95"]),
+    ]
+    for k, (label, color, vals, cis) in enumerate(series):
+        v = np.array([vals[e] for e in emotions])
+        ci = np.array([cis[e] for e in emotions])
+        # CI is not symmetric; clip: rounding can put value just outside it
+        err = np.clip([v - ci[:, 0], ci[:, 1] - v], 0, None)
+        ax.bar(x + (k - 1) * width, v, width * 0.94, color=color, label=label,
+               yerr=err, ecolor=INK_2, capsize=2, error_kw={"lw": 0.7})
+    # None (a reliability is not positive) has no ceiling to draw
+    ceiling = [stats["noise_ceiling"][e] for e in emotions]
+    ceiling = np.array([np.nan if c is None else c for c in ceiling])
+    ax.plot(x + width, ceiling, ls="", marker="_", markersize=11,
+            markeredgewidth=1.8, color=INK,
+            label=f"noise ceiling of {a} vs {b}")
+    ax.axhline(0, color=INK_2, lw=0.8)
+    _emotion_ticks(ax, x, emotions)
+
+
 def plot_rsa(rsa, subjects, emotions, out):
     """Both subjects' RDMs (left) and pattern correlations per emotion:
-    split-half within each subject vs between subjects (right)."""
-    fig = plt.figure(figsize=(12, 3.8))
-    gs = fig.add_gridspec(1, 3, width_ratios=[1, 1, 1.5], wspace=0.45)
+    reliability within each subject vs between subjects, of patterns
+    themselves and of emotion minus neutral (right)."""
+    fig = plt.figure(figsize=(15.5, 3.8))
+    gs = fig.add_gridspec(1, 4, width_ratios=[1, 1, 1.5, 1.5], wspace=0.45)
     rdms = [np.array(rsa["rdm"][s]) for s in subjects]
     vmax = max(r.max() for r in rdms)  # same colour scale for both RDMs
     for i, (s, rdm) in enumerate(zip(subjects, rdms)):
@@ -346,29 +380,21 @@ def plot_rsa(rsa, subjects, emotions, out):
                  label="dissimilarity (1 - r)")
 
     ax = fig.add_subplot(gs[2])
-    x = np.arange(len(emotions))
-    width = 0.27
-    a, b = subjects
-    series = [
-        (f"{a} odd vs even sessions", WITHIN, rsa["split_half_r"][a]),
-        (f"{b} odd vs even sessions", WITHIN_LIGHT, rsa["split_half_r"][b]),
-        (f"{a} vs {b}", CROSS, rsa["cross_subject_r"]),
-    ]
-    for k, (label, color, vals) in enumerate(series):
-        ax.bar(x + (k - 1) * width, [vals[e] for e in emotions],
-               width * 0.94, color=color, label=label)
-    ax.axhline(0, color=INK_2, lw=0.8)
-    _emotion_ticks(ax, x, emotions)
-    ax.set_ylabel("pattern correlation r")
+    _rsa_bars(ax, rsa, subjects)
+    ax.set_ylabel("pattern correlation r (error bar = 95% CI)")
     ax.set_title("Same emotion, how similar is brain pattern?",
                  loc="left")
     # legend below plot, lower when tick labels are rotated
     ax.legend(fontsize=7, loc="upper left",
               bbox_to_anchor=(0, -0.22 if len(emotions) > 4 else -0.1),
               ncol=1)
+    ax_minus = fig.add_subplot(gs[3], sharey=ax)
+    _rsa_bars(ax_minus, rsa["minus_neutral"], subjects)
+    ax_minus.set_title("Same, for emotion minus neutral", loc="left")
     fig.suptitle("Representational similarity  (RDM similarity between "
-                 f"subjects: Spearman rho = {rsa['rdm_spearman']})",
-                 **SUPTITLE)
+                 f"subjects: Spearman rho = {rsa['rdm_spearman']}, "
+                 f"{_p_label(rsa['rdm_p'])}, exact test over "
+                 f"{rsa['rdm_n_orderings']} orderings)", **SUPTITLE)
     _save(fig, out)
 
 
@@ -468,7 +494,7 @@ def _conditions(subjects):
 
 def plot_vs_neutral_accuracy(vsn, subjects, out):
     """Accuracy of each emotion vs neutral, within vs cross, one panel per
-    test subject; * marks p < .05."""
+    test subject; * marks q < .05 (FDR-corrected)."""
     emotions = list(vsn)
     x = np.arange(len(emotions))
     width = 0.38
@@ -489,7 +515,7 @@ def plot_vs_neutral_accuracy(vsn, subjects, out):
                    ecolor=INK_2, capsize=2, error_kw={"lw": 0.7})
             # star above every significant bar
             for xi, r, a, s in zip(x + dx, rs, accs, sems):
-                if r.get("p_value", 1) < 0.05:
+                if r.get("q_value", 1) < 0.05:
                     ax.text(xi, a + s + 0.01, "*", ha="center",
                             va="bottom", fontsize=11, color=INK)
         ax.axhline(0.5, color=MUTED, lw=1, ls="--")
@@ -504,7 +530,8 @@ def plot_vs_neutral_accuracy(vsn, subjects, out):
     if has_p:
         handles.append(Line2D([], [], ls="", marker="$*$", color=INK,
                               markersize=8,
-                              label="p < .05 (permutation test)"))
+                              label="q < .05 (permutation test,\n"
+                                    "FDR-corrected)"))
     axes[-1].legend(handles=handles, loc="upper left",
                     bbox_to_anchor=(1.01, 1), fontsize=8)
     fig.suptitle("Can each emotion be told apart from neutral - in "
@@ -514,8 +541,8 @@ def plot_vs_neutral_accuracy(vsn, subjects, out):
 
 
 def plot_vs_neutral_gap(vsn, subjects, out):
-    """Within minus cross accuracy per emotion, with bootstrap 95% CI over
-    test sessions."""
+    """Within minus cross accuracy per emotion, with paired bootstrap 95%
+    CI over test sessions."""
     emotions = list(vsn)
     y = np.arange(len(emotions))
     fig, axes = plt.subplots(1, len(subjects),
@@ -573,9 +600,12 @@ def plot_vs_neutral_null(vsn, subjects, out):
             ax.axvline(0.5, color=MUTED, lw=0.8, ls="--")
             ax.set_yticks([])
             ax.grid(False)
-            ax.text(0.98, 0.92, _p_label(r["p_value"]),
+            ax.text(0.98, 0.92, f"{_p_label(r['p_value'])}\n"
+                    f"{_p_label(r['q_value'], 'q')}",
                     transform=ax.transAxes, ha="right", va="top",
-                    fontsize=7)
+                    fontsize=7,
+                    bbox={"fc": "white", "ec": "none", "pad": 1,
+                          "alpha": 0.8})  # stays readable over real-accuracy line
             if i == 0:  # column titles on top row only
                 ax.set_title(title, loc="left", fontsize=9, color=color)
             if j == 0:  # emotion names on left column only
