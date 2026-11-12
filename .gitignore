@@ -3,3 +3,8 @@ data
 1N_behavioral
 __pycache__
 .vscode
+figures/report/reply_to_rita.md
+figures/report/captions.md
+scripts/report_figures.py
+scripts/report_plots.py
+results/report
