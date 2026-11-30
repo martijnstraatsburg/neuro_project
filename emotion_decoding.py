@@ -112,6 +112,12 @@ from scripts.stages import (results_stem, stage_behaviour, stage_cross, stage_pl
                     stage_rsa, stage_select, stage_vs_neutral, stage_within)
 
 
+def default_n_jobs():
+    """Physical CPU cores (hyperthreads add little for these fits)."""
+    from joblib import cpu_count
+    return max(1, cpu_count(only_physical_cores=True))
+
+
 def parse_args():
     """Command-line options (see module docstring, or run with -h)."""
     p = argparse.ArgumentParser(
@@ -135,6 +141,10 @@ def parse_args():
                    help="permutations (0 = skip; 1000 for final)")
     p.add_argument("--device", default="cpu", choices=["cpu", "cuda"],
                    help="cuda = run decoder on GPU with PyTorch")
+    p.add_argument("--n-jobs", type=int, default=default_n_jobs(),
+                   help="CPU processes for permutations and alignment "
+                        "parcels (default: physical cores; -1 = all "
+                        "logical cores; results do not depend on it)")
     p.add_argument("--screening-percentile", type=float, default=5,
                    help="percentage of voxels decoder keeps, by highest "
                         "ANOVA F-score (100 = all); results/figures get "
@@ -210,6 +220,7 @@ def main():
 
     decoding.DEVICE = args.device
     decoding.SCREENING_PERCENTILE = args.screening_percentile
+    decoding.N_JOBS = args.n_jobs
     if args.device == "cuda":
         import torch
         print(f"Decoding on GPU: {torch.cuda.get_device_name(0)}")

@@ -13,9 +13,10 @@ parcels).
 Alignment must be learnt on data that is independent of decoding
 data (no leakage). Sessions do not correspond between subjects, but
 conditions do, so alignment samples are condition-mean maps of
-*other* tasks (default: passive + emo, x 3 modalities x 9 emotions = 54
-maps per subject). That mirrors IBC set-up in Bazeille et al. (53
-contrast maps for alignment, different task for decoding). Test
+*other* tasks (default: passive + emo, x audiovisual x 9 emotions = 18
+maps per subject; audio/video maps would add more once in data/). That
+mirrors IBC set-up in Bazeille et al. (53 contrast maps for alignment,
+different task for decoding). Test
 task/modality (e.g. recog audiovisual) is never used to fit alignment.
 
 How it is used:
@@ -38,7 +39,7 @@ is a linear combination of *all* source voxels, T = S W^T. Their alpha
 is picked by cross-validation from a grid. W is (n_voxels, n_voxels)
 and too big to store, so it is solved in dual (kernel) form, which only
 needs (n_conditions, n_conditions) matrices (see ridge_global).
-Note: aligned maps then lie in span of target's alignment maps (54 by
+Note: aligned maps then lie in span of target's alignment maps (18 by
 default, they had 952 images), so expect less detail than piecewise.
 """
 
@@ -132,7 +133,12 @@ def setup_alignment(args):
     # z-score each voxel across alignment conditions, as in
     # hyperalignment
     A = {s: (a - a.mean(0)) / (a.std(0) + 1e-8) for s, a in A.items()}
-    ALIGN.update(method=args.align, data=A, labels=labels)
+    # name of cached aligned maps: alignment set-up + decoded data
+    pieces = "" if args.align == "ridge-global" else args.align_pieces
+    cache_tag = (f"{args.align}{pieces}_{tag}_"
+                 f"decode-{args.task}-{args.modality}")
+    ALIGN.update(method=args.align, data=A, labels=labels,
+                 n_jobs=getattr(args, "n_jobs", 1), cache_tag=cache_tag)
     parcels = ("whole mask" if labels is None
                else f"{len(np.unique(labels))} parcels")
     print(f"Functional alignment: {args.align}, "
@@ -176,30 +182,57 @@ def ridge_global(S, T, block=len(ALL_EMOTIONS),
     return lambda X: ((X @ S.T) @ dual).astype(X.dtype)
 
 
+def fit_alignment(X_source, source, target):
+    """Fit mapping source -> target on alignment maps and apply it to
+    X_source (source subject's decoding maps). Parcels are fitted in
+    parallel over ALIGN['n_jobs'] processes."""
+    import time
+    import warnings
+
+    from fmralign import PairwiseAlignment
+
+    A = ALIGN["data"]
+    print(f"Fitting {ALIGN['method']} alignment {source} -> {target} "
+          f"({ALIGN['n_jobs']} jobs) ...")
+    t0 = time.time()
+    if ALIGN["method"] == "ridge-global":
+        out = ridge_global(A[source], A[target])(X_source)
+    else:
+        with warnings.catch_warnings():  # fmralign warns about parcels
+            warnings.simplefilter("ignore")
+            aligner = PairwiseAlignment(method=ALIGN["method"],
+                                        labels=ALIGN["labels"],
+                                        n_jobs=ALIGN["n_jobs"], verbose=5)
+            aligner.fit(A[source], A[target])
+            # transform is cheap; in parallel it would copy every
+            # parcel's mapping to workers
+            aligner.fitted_estimator.n_jobs = 1
+            out = aligner.transform(X_source)
+    print(f"  done in {(time.time() - t0) / 60:.1f} min")
+    return out
+
+
 def aligned_features(X, meta, source, target):
     """X with source subject's maps mapped into target subject's
     voxel space (rows of target subject are unchanged). Cached per
-    direction."""
+    direction, in memory and on disk (OT fit takes long), so a rerun
+    with same settings skips fitting."""
     if (source, target) not in _ALIGNED:
-        import warnings
-
-        from fmralign import PairwiseAlignment
-
-        A = ALIGN["data"]
-        print(f"Fitting {ALIGN['method']} alignment {source} -> "
-              f"{target} ...")
         # only source subject's rows are transformed
         rows = (meta.subject == source).to_numpy()
         Xa = X.copy()
-        if ALIGN["method"] == "ridge-global":
-            Xa[rows] = ridge_global(A[source], A[target])(X[rows])
+        cache = (CACHE_DIR /
+                 f"aligned_{ALIGN['cache_tag']}_{source}-to-{target}.npy")
+        cached = np.load(cache) if cache.exists() else None
+        if cached is not None and cached.shape == X[rows].shape:
+            print(f"Loaded {ALIGN['method']} alignment {source} -> "
+                  f"{target} from {cache}")
+            Xa[rows] = cached
         else:
-            with warnings.catch_warnings():  # fmralign warns about parcels
-                warnings.simplefilter("ignore")
-                aligner = PairwiseAlignment(method=ALIGN["method"],
-                                            labels=ALIGN["labels"])
-                aligner.fit(A[source], A[target])
-                Xa[rows] = aligner.transform(X[rows])
+            Xa[rows] = fit_alignment(X[rows], source, target)
+            CACHE_DIR.mkdir(exist_ok=True)
+            np.save(cache, Xa[rows])
+            print(f"Cached aligned maps to {cache}")
         # back to same scale as unaligned data
         _ALIGNED[(source, target)] = zscore_sessions(Xa, meta)
     return _ALIGNED[(source, target)]

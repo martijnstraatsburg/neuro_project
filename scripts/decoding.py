@@ -33,16 +33,20 @@ confusion matrix (rows = true, columns = predicted, in order of
 """
 
 import numpy as np
+import copy
+
+from joblib import Parallel, delayed, effective_n_jobs
 from sklearn.feature_selection import SelectPercentile, f_classif
 from sklearn.metrics import confusion_matrix
 from sklearn.pipeline import make_pipeline
 from sklearn.svm import LinearSVC
-from tqdm import trange
+from tqdm import tqdm
 
 from .alignment import ALIGN, aligned_features
 
 DEVICE = "cpu"  # set from --device in main()
 SCREENING_PERCENTILE = 5  # set from --screening-percentile in main()
+N_JOBS = 1  # CPU processes for permutations, set from --n-jobs in main()
 
 
 class TorchDecoder:
@@ -146,6 +150,62 @@ def make_decoder():
     )
 
 
+def _loso_predict(template, Xs, y_train_all, sessions, folds):
+    """Predictions for every map, each from fold that left its session
+    out. folds: (test session, training sessions) pairs; template:
+    unfitted decoder, copied for every fold."""
+    y_pred = np.empty_like(y_train_all)
+    for test_ses, train_ses in folds:
+        tr, te = np.isin(sessions, train_ses), sessions == test_ses
+        dec = copy.deepcopy(template).fit(Xs[tr], y_train_all[tr])
+        y_pred[te] = dec.predict(Xs[te])
+    return y_pred
+
+
+def _within_null(template, Xs, y, sessions, job):
+    """Accuracy of one within-subject permutation, job = (shuffled
+    labels, folds)."""
+    y_null, folds = job
+    return float(np.mean(_loso_predict(template, Xs, y_null, sessions,
+                                       folds) == y))
+
+
+def _cross_null(template, Xtr, Xte, yte, y_null):
+    """Accuracy of one cross-subject permutation (shuffled training
+    labels y_null)."""
+    dec = copy.deepcopy(template).fit(Xtr, y_null)
+    return float(np.mean(dec.predict(Xte) == yte))
+
+
+def _run_chunk(func, shared, jobs):
+    return [func(*shared, job) for job in jobs]
+
+
+def null_distribution(func, shared, jobs, desc):
+    """func(*shared, job) for every permutation job, over N_JOBS CPU
+    processes (GPU decoder: one process).
+
+    All random draws are made beforehand by caller in same order as a
+    serial loop, and output keeps order of jobs, so null distribution
+    is identical for any N_JOBS. Jobs are sent in chunks so shared data
+    is copied to workers only a few times.
+    """
+    n_jobs = 1 if DEVICE == "cuda" else effective_n_jobs(N_JOBS)
+    if n_jobs == 1:
+        return [func(*shared, job) for job in tqdm(jobs, desc=desc)]
+    n_chunks = min(len(jobs), 4 * n_jobs)
+    chunks = np.array_split(np.arange(len(jobs)), n_chunks)
+    results = Parallel(n_jobs=n_jobs, return_as="generator")(
+        delayed(_run_chunk)(func, shared, [jobs[i] for i in c])
+        for c in chunks)
+    null = []
+    with tqdm(total=len(jobs), desc=f"{desc} ({n_jobs} jobs)") as bar:
+        for part in results:
+            null.extend(part)
+            bar.update(len(part))
+    return null
+
+
 def subset(X, meta, subject, emotions):
     """Rows of X and meta of one subject and given emotions."""
     keep = (meta.subject == subject) & meta.emotion.isin(emotions)
@@ -184,29 +244,33 @@ def within_subject(X, meta, subject, emotions, n_train=None, n_perm=0,
     y, sessions = ms.emotion.to_numpy(), ms.session.to_numpy()
     uniq = np.unique(sessions)
 
-    def run(y_train_all):
-        """Predictions for every map, each from fold that left its
-        session out. y_train_all are labels used for training
-        (true ones, or shuffled ones for permutation test)."""
-        y_pred = np.empty_like(y)
+    def plan_folds():
+        """(test session, training sessions) per fold, random subset of
+        n_train training sessions drawn from rng."""
+        folds = []
         for test_ses in uniq:
             train_ses = uniq[uniq != test_ses]
             if n_train and n_train < len(train_ses):
                 train_ses = rng.choice(train_ses, n_train, replace=False)
-            tr, te = np.isin(sessions, train_ses), sessions == test_ses
-            dec = make_decoder().fit(Xs[tr], y_train_all[tr])
-            y_pred[te] = dec.predict(Xs[te])
-        return y_pred
+            folds.append((test_ses, train_ses))
+        return folds
 
-    y_pred = run(y)
+    template = make_decoder()
+    y_pred = _loso_predict(template, Xs, y, sessions, plan_folds())
     res = summarise(y, y_pred, emotions)
     res["per_session_acc"] = {
         s: float(np.mean(y[sessions == s] == y_pred[sessions == s]))
         for s in uniq
     }
     if n_perm:
-        null = [np.mean(run(shuffle_within_sessions(y, sessions, rng)) == y)
-                for _ in trange(n_perm, desc=f"perm within {subject}")]
+        # draws per permutation: shuffle first, then fold subsets (same
+        # rng order as a serial loop, so results do not depend on N_JOBS)
+        jobs = []
+        for _ in range(n_perm):
+            y_null = shuffle_within_sessions(y, sessions, rng)
+            jobs.append((y_null, plan_folds()))
+        null = null_distribution(_within_null, (template, Xs, y, sessions),
+                                 jobs, f"perm within {subject}")
         res["null"] = [float(v) for v in null]
         n_above = np.sum(np.array(null) >= res["accuracy"])
         res["p_value"] = (1 + n_above) / (1 + n_perm)
@@ -241,12 +305,12 @@ def cross_subject(X, meta, train_sub, test_sub, emotions, n_train=None,
         for s in mte.session.unique()
     }
     if n_perm:  # shuffle labels in training data only
-        null = []
-        for _ in trange(n_perm, desc=f"perm {train_sub}->{test_sub}"):
-            y_null = shuffle_within_sessions(ytr, mtr.session.to_numpy(),
-                                             rng)
-            y_pred_null = make_decoder().fit(Xtr, y_null).predict(Xte)
-            null.append(np.mean(y_pred_null == yte))
+        ses_tr = mtr.session.to_numpy()
+        jobs = [shuffle_within_sessions(ytr, ses_tr, rng)
+                for _ in range(n_perm)]
+        null = null_distribution(_cross_null,
+                                 (make_decoder(), Xtr, Xte, yte), jobs,
+                                 f"perm {train_sub}->{test_sub}")
         res["null"] = [float(v) for v in null]
         n_above = np.sum(np.array(null) >= res["accuracy"])
         res["p_value"] = (1 + n_above) / (1 + n_perm)

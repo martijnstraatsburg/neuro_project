@@ -7,9 +7,11 @@ or subject/emotion name.
 Folder layout (relative to this file):
 
     data/            SPM12 first-level beta maps, one folder per subject x
-                     modality and one subfolder per emotion, e.g.
-                     sub-001_audiovisual/anger/
+                     modality x task, one subfolder per GLM version
+                     (BAS1/BAS2) and one per emotion, e.g.
+                     sub-001_audiovisual_recog/BAS2/anger/
                          sub-001_ses-01_run-3_recog_anger_audiovisual.nii
+                     tasks: recog, emo, passive. Only GLM_VERSION is read.
     cache/glm_v2/    cached masks, feature matrices, alignment maps and
                      parcellations (safe to delete; rebuilt on demand)
     results/         JSON output of every analysis stage
@@ -24,9 +26,14 @@ Constants:
                        cross-subject direction.
     ALL_EMOTIONS       nine conditions of experiment (eight
                        emotions + neutral), as named in beta file names.
+    GLM_VERSION        which SPM model subfolder is read. BAS2 is only
+                       one present for every subject x task (Sub003
+                       recog/emo have no BAS1), and its recog maps are
+                       identical to original data/sub-00X_audiovisual/.
     ALIGN_TASKS,       default data for functional alignment (--align):
     ALIGN_MODALITIES   tasks/modalities that are *not* decoded, so
-                       alignment is learnt on independent data.
+                       alignment is learnt on independent data. Only
+                       audiovisual maps exist in data/ for now.
 """
 
 from pathlib import Path
@@ -46,6 +53,8 @@ ALL_EMOTIONS = [
     "neutral", "pride", "relief", "sadness",
 ]
 
+GLM_VERSION = "BAS2"
+
 # Default data for functional alignment: tasks which aren't decoded
 ALIGN_TASKS = ["passive", "emo"]
-ALIGN_MODALITIES = ["audio", "video", "audiovisual"]
+ALIGN_MODALITIES = ["audiovisual"]

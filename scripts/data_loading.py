@@ -29,16 +29,22 @@ from nilearn.image import load_img, math_img, new_img_like, resample_to_img
 from nilearn.maskers import NiftiMasker
 from nilearn.masking import intersect_masks
 
-from .config import ALL_EMOTIONS, CACHE_DIR, DATA_DIR, SUBJECTS
+from .config import ALL_EMOTIONS, CACHE_DIR, DATA_DIR, GLM_VERSION, SUBJECTS
 
 
 def index_betas():
-    """Table of all beta maps of both subjects.
+    """Table of all beta maps of both subjects, all tasks.
 
-    File names look like sub-001_ses-01_run-3_recog_anger_audiovisual.nii,
-    i.e. six '_'-separated parts: subject, session, run, task, emotion and
-    modality. Files that do not follow this pattern, or whose emotion is not
-    in ALL_EMOTIONS, are skipped.
+    Maps live in data/sub-001_<modality>_<task>/<GLM_VERSION>/<emotion>/
+    (see config.py). File names look like
+    sub-001_ses-01_run-3_recog_anger_audiovisual.nii, i.e. six
+    '_'-separated parts: subject, session, run, task, emotion and
+    modality. Files that do not follow this pattern, or whose emotion is
+    not in ALL_EMOTIONS (e.g. neutralA/neutralB), are skipped.
+
+    Per task, only sessions that *both* subjects have are kept (Sub003
+    has no ses-04 but extra ses-20..24), so both subjects contribute
+    same 18 sessions, as in original recog data set.
 
     Returns DataFrame with columns subject ('Sub001'), session
     ('Ses01'), task, emotion, modality and path.
@@ -46,7 +52,8 @@ def index_betas():
     rows = []
     for sub in SUBJECTS:
         sub_id = f"sub-{sub[3:]}"  # Sub001 -> sub-001
-        pattern = f"{sub_id}_*/*/{sub_id}_ses-*_run-*_*_*_*.nii"
+        pattern = (f"{sub_id}_*_*/{GLM_VERSION}/*/"
+                   f"{sub_id}_ses-*_run-*_*_*_*.nii")
         for path in sorted(DATA_DIR.glob(pattern)):
             parts = path.stem.split("_")
             if len(parts) != 6 or parts[4] not in ALL_EMOTIONS:
@@ -59,7 +66,14 @@ def index_betas():
                 "modality": parts[5],
                 "path": str(path),
             })
-    return pd.DataFrame(rows)
+    index = pd.DataFrame(rows)
+    if index.empty:
+        raise SystemExit(f"No beta maps found under {DATA_DIR}/sub-*_*_*/"
+                         f"{GLM_VERSION}/")
+    # keep sessions shared by all subjects, per task x modality
+    n_subjects = (index.groupby(["task", "modality", "session"])
+                  .subject.transform("nunique"))
+    return index[n_subjects == len(SUBJECTS)].reset_index(drop=True)
 
 
 def shared_mask(index):
