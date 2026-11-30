@@ -11,6 +11,7 @@
     "n_train": 17,
     "n_perm": 1000,
     "device": "cpu",
+    "n_jobs": 12,
     "screening_percentile": 5.0,
     "vs_neutral": false,
     "roi_mask": null,
@@ -28,8 +29,6 @@
       "emo"
     ],
     "align_modalities": [
-      "audio",
-      "video",
       "audiovisual"
     ]
   },
