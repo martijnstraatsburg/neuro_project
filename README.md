@@ -9,7 +9,7 @@ Run `python emotion_decoding.py -h` for the full help text with usage examples.
 
 | Argument | Options |
 |---|---|
-| `stage` | `select`, `within`, `cross`, `rsa`, `all`, `plot`, `make-mask`, `behaviour` |
+| `stage` | `select`, `within`, `cross`, `rsa`, `all`, `plot`, `make-mask`, `behaviour`, `regions` |
 
 ### What to decode
 
@@ -44,6 +44,19 @@ Run `python emotion_decoding.py -h` for the full help text with usage examples.
 | `--region` | `visual` | `visual`, `auditory` (`canlab2018` only defines `visual`) |
 | `--atlas` | `juelich` | `juelich`, `canlab2018` |
 
+### `regions` only
+
+Tables of AAL3 regions behind Haufe weight maps (run `plot` first, same flags). Writes `results/region_tables/<figure folder>/` with `clusters.csv`, `regions.csv` and one LaTeX table per map. See `scripts/region_table.py` for method.
+
+| Flag | Default | Options |
+|---|---|---|
+| `--table-percentile` | `5` | float: threshold maps at top percent of \|value\| (5 = same as weight-map figures) |
+| `--min-cluster` | `20` | int: smallest cluster kept (voxels) |
+| `--n-boot` | `0` | int: bootstrap resamples of sessions for bootstrap-ratio (BSR) maps (0 skips them, 1000 for final runs); uses `--n-jobs` |
+| `--bsr-threshold` | `3` | float: BSR tables keep voxels with \|BSR\| >= value (3 ~ p < .003 per voxel, uncorrected) |
+
+With `--n-boot N`, `bsr_<subject>_<label>.nii.gz` maps are saved next to the weight maps and tables go to `results/region_tables/<figure folder>_bsr/`. Once BSR maps exist, running `regions` without `--n-boot` remakes both tables (for example with a different `--bsr-threshold`) without bootstrapping again.
+
 ### `behaviour` only
 
 | Flag | Default | Options |
@@ -61,64 +74,3 @@ Run `python emotion_decoding.py -h` for the full help text with usage examples.
 | `--align-modalities` | `audiovisual` | one or more of `audio`, `video`, `audiovisual` |
 
 When `--align` is not `none`, the script exits with an error if `--task` is in `--align-tasks` and `--modality` is in `--align-modalities`. This stops the alignment from being learnt on the data being decoded.
-
-# (IGNORE FOR NOW, NEED TO CLEAN UP) Example to run in Powershell/Terminal
-
-```
-$py = "C:\Users\marti\anaconda3\envs\gpu_new\python.exe"
-$m  = "masks/visual_canlab2018.nii.gz"
-$e8 = "anger","anxiety","disgust","happiness","interest","pride","relief","sadness"
-
-& $py emotion_decoding.py select --exclude-mask $m
-
-& $py emotion_decoding.py all --emotions anger happiness pride --n-perm 1000 --exclude-mask $m
-
-& $py emotion_decoding.py plot --exclude-mask $m
-
-$py = "C:\Users\marti\anaconda3\envs\gpu_new\python.exe"
-$m  = "masks/visual_canlab2018.nii.gz"
-$e8 = "anger","anxiety","disgust","happiness","interest","pride","relief","sadness"
-
-# Screening percentiles ran with 1, 5, 10, 25, 50, 100
-# Accuracy unfortunately decreases when screening percentile is upped
-
-& $py emotion_decoding.py all --emotions anger happiness pride --n-perm 1000 --exclude-mask $m --screening-percentile 25
-& $py emotion_decoding.py plot --exclude-mask $m --screening-percentile 25
-
-& $py emotion_decoding.py all --vs-neutral --emotions $e8 --n-perm 1000 --exclude-mask $m --screening-percentile 25
-& $py emotion_decoding.py plot --vs-neutral --exclude-mask $m --screening-percentile 25
-
-& $py emotion_decoding.py rsa --emotions $e8 --exclude-mask $m
-
-
-$py = "C:\Users\marti\anaconda3\envs\gpu_new\python.exe"
-$m  = "masks/visual_canlab2018.nii.gz"
-$e8 = "anger","anxiety","disgust","happiness","interest","pride","relief","sadness"
-
-# Screening percentiles ran with 1, 5, 10, 25, 50, 75, 100
-& $py emotion_decoding.py all --emotions anger happiness pride --n-jobs 12 --n-perm 1000 --exclude-mask $m --screening-percentile 5
-
-& $py emotion_decoding.py all --emotions anger happiness pride --align procrustes --n-perm 1000 --exclude-mask $m
-
-& $py emotion_decoding.py all --emotions anger happiness pride --align ot --align-pieces 300 --n-perm 1000 --exclude-mask $m
-
-& $py emotion_decoding.py all --emotions anger happiness pride --align ridge --n-perm 1000 --exclude-mask $m
-
-& $py emotion_decoding.py all --emotions anger happiness pride --align ridge-global --n-perm 1000 --exclude-mask $m
-
-& $py emotion_decoding.py plot --emotions anger happiness pride --align procrustes --exclude-mask $m
-
-```
-
-https://nilearn.github.io/dev/plotting/index.html
-
-To plot images better, also to get tables with specific regions (see articles)
-canlab2018 atlas for regions (see github)
-
-https://canlab.github.io/_pages/canlab_help_3b_atlases_and_ROI_analysis/canlab_help_3b_atlases_and_ROI_analysis.html
-
-https://neurostars.org/t/find-number-of-voxels-in-rois-python/5470/7
-
-https://pycortex.github.io/auto_examples/utils/plot_roi_voxel_mask.html
-
-Tribe article great reference for final report to explain why we need to know the differences
