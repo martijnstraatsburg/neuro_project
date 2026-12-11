@@ -21,6 +21,8 @@ them; main() then writes them to results/<prefix>_<results_stem>.json.
                        (run `all` with same options first). Statistics that
                        need no decoder (paired CIs, FDR, RSA) are recomputed
                        first and saved back to results file.
+    stage_regions      tables of brain regions behind weight maps, and
+                       (--n-boot) bootstrap-ratio maps of their stability.
 
 results_stem() builds part of file names that identifies data
 (task, modality, masks, screening, alignment), so different settings never
@@ -423,3 +425,57 @@ def stage_plot(X, meta, args):
                                    excluded, patterns, out_dir)
     print(f"Figures saved in {out_dir}")
     return None
+
+
+def figure_dir(args):
+    """figures/<stem> (or vsneutral_<stem>) where `plot` saves maps."""
+    stem = results_stem(args)
+    return FIGURES_DIR / (f"vsneutral_{stem}" if args.vs_neutral else stem)
+
+
+def stage_regions(X, meta, args):
+    """Region tables of weight maps (see region_table.py).
+
+    Always: tables of Haufe maps saved by `plot` (top
+    --table-percentile %). With --n-boot N (needs X, meta): bootstrap
+    sessions N times per subject and map, save bootstrap-ratio maps
+    bsr_<subject>_<label>.nii.gz next to Haufe maps. If BSR maps exist
+    (now or from earlier run), also tables at |BSR| >= --bsr-threshold,
+    so threshold can be changed later without bootstrapping again.
+    """
+    from .decoding import bootstrap_patterns
+    from .region_table import make_region_tables
+
+    fig_dir = figure_dir(args)
+    info_file = fig_dir / "bsr_info.json"
+    if args.n_boot:
+        # same decodings as `plot`: emotions actually decoded in results
+        prefix = "vsneutral" if args.vs_neutral else "all"
+        res_file = RESULTS_DIR / f"{prefix}_{results_stem(args)}.json"
+        if res_file.exists():
+            res = json.loads(res_file.read_text())
+            emotions = res["args"]["emotions"]
+            vsn = list(res.get("vs_neutral", emotions))
+        else:
+            emotions = vsn = args.emotions
+        decodings = ([[e, "neutral"] for e in vsn if e != "neutral"]
+                     if args.vs_neutral else [emotions])
+        masker = NiftiMasker(
+            mask_img=analysis_mask(args.roi_mask, args.exclude_mask)).fit()
+        fig_dir.mkdir(parents=True, exist_ok=True)
+        for s in SUBJECTS:
+            for emos in decodings:
+                labels, B = bootstrap_patterns(X, meta, s, emos, args.n_boot)
+                for label, b in zip(labels, B):
+                    name = f"bsr_{s}_{label.replace(' ', '_')}.nii.gz"
+                    masker.inverse_transform(b).to_filename(fig_dir / name)
+        info_file.write_text(json.dumps(
+            {"n_boot": args.n_boot, "seed": 0,
+             "screening_percentile": args.screening_percentile}, indent=2))
+        print(f"Bootstrap-ratio maps saved in {fig_dir}")
+
+    make_region_tables(fig_dir, args.table_percentile, args.min_cluster)
+    if info_file.exists():
+        n_boot = json.loads(info_file.read_text())["n_boot"]
+        make_region_tables(fig_dir, args.table_percentile, args.min_cluster,
+                           bsr_threshold=args.bsr_threshold, n_boot=n_boot)

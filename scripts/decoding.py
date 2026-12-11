@@ -334,7 +334,13 @@ def haufe_patterns(X, meta, subject, emotions):
     Returns (labels, A) with A of shape (n_patterns, n_voxels).
     """
     Xs, ms = subset(X, meta, subject, emotions)
-    dec = make_decoder().fit(Xs, ms.emotion.to_numpy())
+    return _haufe_fit(make_decoder(), Xs, ms.emotion.to_numpy())
+
+
+def _haufe_fit(template, Xs, y):
+    """Fit copy of template on (Xs, y) and return (labels, A) Haufe
+    patterns, see haufe_patterns()."""
+    dec = copy.deepcopy(template).fit(Xs, y)
     scores = dec.decision_function(Xs)
     classes = list(dec.classes_)
     if scores.ndim == 1:  # binary: one score, positive = classes[1]
@@ -348,6 +354,59 @@ def haufe_patterns(X, meta, subject, emotions):
     Xc, sc = Xs - Xs.mean(0), scores - scores.mean(0)
     cov_xs = Xc.T @ sc / (len(Xs) - 1)
     return labels, (cov_xs / sc.var(0, ddof=1)).T
+
+
+def _boot_chunk(template, Xs, y, jobs):
+    """Sum and sum of squares of Haufe patterns over bootstrap samples
+    (jobs = row indices per sample); summed here so workers never send
+    back one whole-brain map per sample."""
+    total = total_sq = 0.0
+    for rows in jobs:
+        _, A = _haufe_fit(template, Xs[rows], y[rows])
+        total, total_sq = total + A, total_sq + A ** 2
+    return total, total_sq
+
+
+def bootstrap_patterns(X, meta, subject, emotions, n_boot, seed=0):
+    """Bootstrap ratio (BSR) of Haufe patterns of one subject.
+
+    Sessions are resampled with replacement (all maps of drawn session
+    together, so within-session dependence is kept); decoder is refit
+    and Haufe patterns recomputed on every sample. BSR = pattern of
+    full data / bootstrap SD (McIntosh & Lobaugh, 2004), so it shows how
+    *stable* each voxel's contribution is across sessions; |BSR| > 3 is
+    roughly a two-sided p < .003 for that voxel (no correction).
+
+    Draws are made beforehand in fixed order, so BSR does not depend on
+    N_JOBS (apart from floating-point summation order). Returns
+    (labels, BSR) with BSR of shape (n_patterns, n_voxels).
+    """
+    Xs, ms = subset(X, meta, subject, emotions)
+    y, sessions = ms.emotion.to_numpy(), ms.session.to_numpy()
+    template = make_decoder()
+    labels, A = _haufe_fit(template, Xs, y)
+    rng = np.random.default_rng(seed)
+    uniq = np.unique(sessions)
+    rows = {s: np.flatnonzero(sessions == s) for s in uniq}
+    jobs = [np.concatenate([rows[s] for s in
+                            rng.choice(uniq, len(uniq), replace=True)])
+            for _ in range(n_boot)]
+
+    n_jobs = 1 if DEVICE == "cuda" else effective_n_jobs(N_JOBS)
+    chunks = np.array_split(np.arange(n_boot), min(n_boot, 4 * n_jobs))
+    parts = Parallel(n_jobs=n_jobs, return_as="generator")(
+        delayed(_boot_chunk)(template, Xs, y, [jobs[i] for i in c])
+        for c in chunks)
+    total = total_sq = 0.0
+    desc = f"bootstrap {subject} {'/'.join(emotions)} ({n_jobs} jobs)"
+    with tqdm(total=n_boot, desc=desc) as bar:
+        for c, (t, t_sq) in zip(chunks, parts):
+            total, total_sq = total + t, total_sq + t_sq
+            bar.update(len(c))
+    var = (total_sq - total ** 2 / n_boot) / (n_boot - 1)
+    sd = np.sqrt(np.clip(var, 0, None))
+    bsr = np.divide(A, sd, out=np.zeros_like(A), where=sd > 0)
+    return labels, bsr
 
 
 def bootstrap_diff(acc_a, acc_b, n_boot=10000, seed=0):

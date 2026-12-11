@@ -109,7 +109,8 @@ from scripts.atlas_masks import SENSORY_REGIONS, make_canlab_mask, make_region_m
 from scripts.config import ALIGN_MODALITIES, ALIGN_TASKS, RESULTS_DIR, SUBJECTS
 from scripts.data_loading import load_features
 from scripts.stages import (results_stem, stage_behaviour, stage_cross, stage_plot,
-                    stage_rsa, stage_select, stage_vs_neutral, stage_within)
+                    stage_regions, stage_rsa, stage_select, stage_vs_neutral,
+                    stage_within)
 
 
 def default_n_jobs():
@@ -125,7 +126,7 @@ def parse_args():
         formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("stage", choices=["select", "within", "cross", "rsa",
                                      "all", "plot", "make-mask",
-                                     "behaviour"])
+                                     "behaviour", "regions"])
     # what to decode
     p.add_argument("--emotions", nargs="+",
                    default=["anger", "pride", "happiness"])
@@ -166,6 +167,19 @@ def parse_args():
     p.add_argument("--atlas", default="juelich",
                    choices=["juelich", "canlab2018"],
                    help="make-mask only: atlas to take region from")
+    # regions
+    p.add_argument("--table-percentile", type=float, default=5,
+                   help="regions only: threshold weight maps at top "
+                        "percent of |value| (5 = same as figures)")
+    p.add_argument("--min-cluster", type=int, default=20,
+                   help="regions only: smallest cluster kept (voxels)")
+    p.add_argument("--n-boot", type=int, default=0,
+                   help="regions only: bootstrap resamples of sessions "
+                        "for bootstrap-ratio maps (0 = skip; 1000 for "
+                        "final); runs over --n-jobs processes")
+    p.add_argument("--bsr-threshold", type=float, default=3,
+                   help="regions only: threshold for bootstrap-ratio "
+                        "tables, |BSR| >= value (3 ~ p < .003 per voxel)")
     # behaviour
     p.add_argument("--train-sub", default="Sub001", choices=SUBJECTS,
                    help="behaviour only: decoder trained on")
@@ -199,7 +213,10 @@ def parse_args():
         p.error("--align-tasks/--align-modalities include decoded data "
                 f"({args.task} {args.modality}): alignment would be "
                 "learnt on test data")
-    if args.device == "cuda" and args.stage != "make-mask":
+    if args.n_boot == 1:
+        p.error("--n-boot must be 0 or at least 2")
+    if args.device == "cuda" and args.stage != "make-mask" and not (
+            args.stage == "regions" and not args.n_boot):
         import torch
         if not torch.cuda.is_available():
             p.error("--device cuda requested but PyTorch cannot find "
@@ -217,6 +234,10 @@ def main():
         else:
             make_region_mask(args.region)
         return
+    # regions without bootstrap only reads maps saved by `plot`
+    if args.stage == "regions" and not args.n_boot:
+        stage_regions(None, None, args)
+        return
 
     decoding.DEVICE = args.device
     decoding.SCREENING_PERCENTILE = args.screening_percentile
@@ -232,9 +253,12 @@ def main():
         for s in SUBJECTS)
     print(f"{len(meta)} maps, {X.shape[1]} voxels | {n_sessions}")
 
-    # plot only reads saved results so it needs no alignment
+    # plot/regions only read saved results so they need no alignment
     if args.stage == "plot":
         stage_plot(X, meta, args)
+        return
+    if args.stage == "regions":
+        stage_regions(X, meta, args)
         return
     setup_alignment(args)
 
